@@ -179,6 +179,11 @@ class CookingProbeCard extends HTMLElement {
     this._buttons.forEach((b) => b.classList.toggle("on", Number(b.dataset.t) === target));
 
     let text = this._ids.eta ? "Estimating…" : "";
+    // If the ready sensor lists its recent readings, say why there is no time.
+    const samples = this._attr("eta", "samples", []);
+    if (isNaN(eta) && samples.length >= 10 && Math.max(...samples) - Math.min(...samples) <= 2) {
+      text = "Temperature steady, no estimate yet";
+    }
     if (!(target > 0)) text = this._ids.target ? "No target set" : "";
     else if (temp >= target) text = "Target reached";
     else if (!isNaN(eta)) {
