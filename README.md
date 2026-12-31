@@ -24,11 +24,8 @@ A temperature of exactly 0 is treated as an unplugged probe and left off the
 chart. The card does not hide itself; wrap it in a conditional card. The error
 margins shown with the estimate were measured on three cooks with an iGrill 2.
 
-## Deploy
+## Install
 
-```sh
-docker cp cooking-probe-card.js homeassistant-home-assistant:/config/www/
-```
-
-Then raise `?v=` on the `/local/cooking-probe-card.js` dashboard resource
-(Settings > Dashboards > Resources) and reload the page.
+In HACS, open the menu > Custom repositories, add
+`https://github.com/mpfl/cooking-probe-card` with type Dashboard, then download
+Cooking Probe Card and reload the page.
