@@ -1,26 +1,28 @@
 # Cooking probe card
 
-Home Assistant dashboard card for one Weber iGrill 2 probe: current temperature,
-last hour's chart, target controls and estimated ready time.
+Home Assistant dashboard card for one cooking probe: current temperature, last
+hour's chart, target controls and estimated ready time.
 
 ```yaml
 type: custom:cooking-probe-card
-probe: 1              # 1-4
-presets: [63, 75, 95] # optional, °C
+temperature_entity: sensor.probe_temperature
+target_entity: input_number.probe_target   # optional
+ready_entity: sensor.probe_ready_at        # optional
+name: Probe 1                              # optional
+presets: [63, 75, 95]                      # optional
 ```
 
-## Requirements
+| Option | Entity | Without it |
+|---|---|---|
+| `temperature_entity` | Temperature sensor; its unit is displayed | Required |
+| `target_entity` | `input_number` or `number`; its min, max and step apply, 0 is off | No target controls or line |
+| `ready_entity` | Timestamp sensor with the predicted finish time | No estimate |
+| `name` | | The sensor's friendly name |
+| `presets` | | 63, 75, 95 (°C) |
 
-Entity ids are hard-coded, with `N` as the probe number:
-
-| Entity | Provided by |
-|---|---|
-| `sensor.olimex_esp32_poe_igrill_v2_temp_probe_N` | ESPHome (`bendikwa/esphome-igrill`) |
-| `input_number.igrill_probe_target_N` | `misc/input_numbers.yaml` |
-| `sensor.igrill_probe_N_ready_at` | `templates/igrill_eta.yaml` |
-
-The card does not hide itself for an unplugged probe; wrap it in a conditional
-card. The error margins shown with the estimate were measured on three cooks.
+A temperature of exactly 0 is treated as an unplugged probe and left off the
+chart. The card does not hide itself; wrap it in a conditional card. The error
+margins shown with the estimate were measured on three cooks with an iGrill 2.
 
 ## Deploy
 

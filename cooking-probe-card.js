@@ -1,5 +1,6 @@
-// One iGrill probe: reading, chart, target controls and estimated ready time.
-// Usage: { type: "custom:cooking-probe-card", probe: 1, presets: [63, 75, 95] }
+// One cooking probe: reading, chart, target controls and estimated ready time.
+// Usage: { type: "custom:cooking-probe-card", temperature_entity: "sensor.x",
+//          target_entity: "input_number.y", ready_entity: "sensor.z" }
 const WINDOW_MS = 60 * 60 * 1000;
 // Follows the Time format setting in the user's Home Assistant profile.
 const clock = (ms, locale) => {
@@ -42,15 +43,10 @@ const curve = (points, x, y) => {
 
 class CookingProbeCard extends HTMLElement {
   setConfig(config) {
-    if (!config.probe) throw new Error("probe is required");
-    const n = config.probe;
-    this._n = n;
+    if (!config.temperature_entity) throw new Error("temperature_entity is required");
+    this._name = config.name;
     this._presets = config.presets || [63, 75, 95];
-    this._ids = {
-      temp: `sensor.olimex_esp32_poe_igrill_v2_temp_probe_${n}`,
-      target: `input_number.igrill_probe_target_${n}`,
-      eta: `sensor.igrill_probe_${n}_ready_at`,
-    };
+    this._ids = { temp: config.temperature_entity, target: config.target_entity, eta: config.ready_entity };
     this._points = [];
     this._fetched = 0;
   }
@@ -82,6 +78,8 @@ class CookingProbeCard extends HTMLElement {
       .name { font-weight: 500; }
       .now { font-size: 24px; }
       .body { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }
+      .body.solo { grid-template-columns: 1fr; }
+      .solo .controls { display: none; }
       .chart { position: relative; min-height: 112px; touch-action: pan-y; }
       svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
       path, line { fill: none; vector-effect: non-scaling-stroke; }
@@ -99,10 +97,10 @@ class CookingProbeCard extends HTMLElement {
       .eta { text-align: center; }
     </style>
     <ha-card>
-      <div class="head"><span class="name">Probe ${this._n}</span><span class="now"></span></div>
+      <div class="head"><span class="name"></span><span class="now"></span></div>
       <div class="body">
         <div class="chart">
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Probe ${this._n} temperature, last hour">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Temperature, last hour">
             <line class="goal" x1="0" x2="100"></line><path class="series"></path><line class="cross" y1="0" y2="100"></line>
           </svg>
           <div class="tip"></div>
@@ -116,11 +114,11 @@ class CookingProbeCard extends HTMLElement {
       <div class="eta"></div>
     </ha-card>`;
     const $ = (s) => root.querySelector(s);
-    this._el = Object.fromEntries(["now", "value", "eta", "chart", "series", "goal", "cross", "tip"].map((c) => [c, $("." + c)]));
+    this._el = Object.fromEntries(["name", "body", "now", "value", "eta", "chart", "series", "goal", "cross", "tip"].map((c) => [c, $("." + c)]));
     this._buttons = [...root.querySelectorAll("button[data-t]")];
     this._buttons.forEach((b) => b.addEventListener("click", () => this._set(Number(b.dataset.t))));
-    $(".down").addEventListener("click", () => this._set(this._target() - 1));
-    $(".up").addEventListener("click", () => this._set(this._target() + 1));
+    $(".down").addEventListener("click", () => this._set(this._target() - this._attr("target", "step", 1)));
+    $(".up").addEventListener("click", () => this._set(this._target() + this._attr("target", "step", 1)));
     this._el.chart.addEventListener("pointermove", (e) => this._hover(e));
     this._el.chart.addEventListener("pointerdown", (e) => this._hover(e));
     this._el.chart.addEventListener("pointerleave", () => this._hover());
@@ -131,17 +129,23 @@ class CookingProbeCard extends HTMLElement {
     return parseFloat(this._hass.states[this._ids[key]]?.state);
   }
 
+  _attr(key, name, fallback) {
+    return this._hass.states[this._ids[key]]?.attributes?.[name] ?? fallback;
+  }
+
   // The pending value lets quick taps add up before Home Assistant replies.
   _target() {
     return this._pending ?? (this._num("target") || 0);
   }
 
   async _set(value) {
-    const v = Math.min(Math.max(Math.round(value), 0), 300);
+    const step = this._attr("target", "step", 1);
+    const stepped = Number((Math.round(value / step) * step).toFixed(3));
+    const v = Math.min(Math.max(stepped, this._attr("target", "min", -Infinity)), this._attr("target", "max", Infinity));
     this._pending = v;
     this._render();
     try {
-      await this._hass.callService("input_number", "set_value", { entity_id: this._ids.target, value: v });
+      await this._hass.callService(this._ids.target.split(".")[0], "set_value", { entity_id: this._ids.target, value: v });
     } finally {
       if (this._pending === v) setTimeout(() => { if (this._pending === v) { this._pending = undefined; this._render(); } }, 1000);
     }
@@ -157,7 +161,7 @@ class CookingProbeCard extends HTMLElement {
       minimal_response: true,
       no_attributes: true,
     });
-    this._points = (result[id] || []).map((p) => [(p.lu ?? p.lc) * 1000, parseFloat(p.s)]).filter((p) => p[1] > 0);
+    this._points = (result[id] || []).map((p) => [(p.lu ?? p.lc) * 1000, parseFloat(p.s)]).filter((p) => !isNaN(p[1]) && p[1] !== 0); // 0 means unplugged
     this._render();
   }
 
@@ -167,12 +171,15 @@ class CookingProbeCard extends HTMLElement {
     const eta = Date.parse(this._hass.states[this._ids.eta]?.state);
     const el = this._el;
 
-    el.now.textContent = isNaN(temp) ? "–" : `${Math.round(temp)} °C`;
-    el.value.textContent = target > 0 ? `${target} °C` : "Off";
+    const unit = this._attr("temp", "unit_of_measurement", "°C");
+    el.name.textContent = this._name || this._attr("temp", "friendly_name", this._ids.temp);
+    el.body.classList.toggle("solo", !this._ids.target);
+    el.now.textContent = isNaN(temp) ? "–" : `${Math.round(temp)} ${unit}`;
+    el.value.textContent = target > 0 ? `${target} ${unit}` : "Off";
     this._buttons.forEach((b) => b.classList.toggle("on", Number(b.dataset.t) === target));
 
-    let text = "Estimating…";
-    if (!(target > 0)) text = "No target set";
+    let text = this._ids.eta ? "Estimating…" : "";
+    if (!(target > 0)) text = this._ids.target ? "No target set" : "";
     else if (temp >= target) text = "Target reached";
     else if (!isNaN(eta)) {
       const mins = Math.max(Math.round((eta - Date.now()) / 60000), 0);
@@ -182,11 +189,12 @@ class CookingProbeCard extends HTMLElement {
         : `Rough guess: ${clock(eta, this._hass.locale)}, likely sooner`;
     }
     el.eta.textContent = text;
+    el.eta.style.display = text ? "" : "none";
 
     const end = Date.now();
     const start = end - WINDOW_MS;
     const points = this._points.map(([t, v]) => [Math.max(t, start), v]);
-    if (temp > 0) points.push([end, temp]);
+    if (!isNaN(temp) && temp !== 0) points.push([end, temp]);
     const values = points.map((p) => p[1]).concat(target > 0 ? [target] : []);
     const low = Math.min(...values) - 2;
     const high = Math.max(...values) + 2;
@@ -213,7 +221,7 @@ class CookingProbeCard extends HTMLElement {
     if (!point) return;
     cross.setAttribute("x1", share * 100);
     cross.setAttribute("x2", share * 100);
-    tip.textContent = `${clock(time, this._hass.locale)} · ${Math.round(point[1])} °C`;
+    tip.textContent = `${clock(time, this._hass.locale)} · ${Math.round(point[1])} ${this._attr("temp", "unit_of_measurement", "°C")}`;
     cross.style.display = tip.style.display = "";
   }
 }
